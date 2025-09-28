@@ -1,0 +1,149 @@
+---
+title: "Practical Machine Learning — Week 4 Project"
+author: "Your Name"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+---
+
+# Fast, sandbox-friendly setup
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, cache = TRUE)
+set.seed(2025)
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(caret)
+  library(ranger)   # fast random forest backend
+})
+train_url <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-training.csv"
+test_url  <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-testing.csv"
+
+pml_train <- read.csv(train_url, na.strings = c("NA", "", "#DIV/0!"))
+pml_test  <- read.csv(test_url,  na.strings = c("NA", "", "#DIV/0!"))
+
+dim(pml_train); dim(pml_test)
+set.seed(2025)
+idx <- createDataPartition(pml_train$classe, p = 0.7, list = FALSE)
+train <- pml_train[idx, ]
+valid <- pml_train[-idx, ]
+drop_cols <- c("X","user_name","raw_timestamp_part_1","raw_timestamp_part_2",
+               "cvtd_timestamp","new_window","num_window")
+
+cleaner <- function(df) {
+  df %>% select(-any_of(drop_cols)) %>%
+    select(where(~ mean(is.na(.x)) <= 0.95))
+}
+
+train_clean <- cleaner(train)
+valid_clean <- cleaner(valid)
+
+common_names <- intersect(names(train_clean), names(valid_clean))
+train_clean <- train_clean[, common_names]
+valid_clean <- valid_clean[, common_names]
+
+nzv <- nearZeroVar(train_clean, saveMetrics = TRUE)
+train_nzv <- train_clean[, !nzv$nzv]
+valid_nzv <- valid_clean[, !nzv$nzv]
+
+train_nzv$classe <- factor(train_nzv$classe)
+valid_nzv$classe <- factor(valid_nzv$classe)
+
+dim(train_nzv); dim(valid_nzv)
+set.seed(2025)
+idx <- createDataPartition(pml_train$classe, p = 0.7, list = FALSE)
+train <- pml_train[idx, ]
+valid <- pml_train[-idx, ]
+drop_cols <- c("X","user_name","raw_timestamp_part_1","raw_timestamp_part_2",
+               "cvtd_timestamp","new_window","num_window")
+
+cleaner <- function(df) {
+  df %>% select(-any_of(drop_cols)) %>%
+    select(where(~ mean(is.na(.x)) <= 0.95))
+}
+
+train_clean <- cleaner(train)
+valid_clean <- cleaner(valid)
+
+common_names <- intersect(names(train_clean), names(valid_clean))
+train_clean <- train_clean[, common_names]
+valid_clean <- valid_clean[, common_names]
+
+nzv <- nearZeroVar(train_clean, saveMetrics = TRUE)
+train_nzv <- train_clean[, !nzv$nzv]
+valid_nzv <- valid_clean[, !nzv$nzv]
+
+train_nzv$classe <- factor(train_nzv$classe)
+valid_nzv$classe <- factor(valid_nzv$classe)
+
+dim(train_nzv); dim(valid_nzv)
+ctrl <- trainControl(method = "cv", number = 3, verboseIter = TRUE)
+p <- ncol(train_nzv) - 1
+
+set.seed(2025)
+rf_fit <- train(
+  classe ~ ., data = train_nzv,
+  method = "ranger",
+  trControl = ctrl,
+  tuneGrid = data.frame(
+    mtry = floor(sqrt(p)),
+    splitrule = "gini",
+    min.node.size = 1
+  ),
+  num.trees = 200,
+  importance = "impurity",
+  metric = "Accuracy"
+)
+rf_fit
+vi <- varImp(rf_fit)
+plot(vi, top = 20)
+valid_pred <- predict(rf_fit, newdata = valid_nzv)
+cm <- confusionMatrix(valid_pred, valid_nzv$classe)
+cm
+acc <- as.numeric(cm$overall["Accuracy"])
+OOS_error <- 1 - acc
+acc; OOS_error
+full_train <- cleaner(pml_train)
+full_nzv   <- full_train[, !nearZeroVar(full_train, saveMetrics = TRUE)$nzv]
+full_nzv$classe <- factor(full_nzv$classe)
+
+pml_test_clean <- cleaner(pml_test)
+predictor_names <- setdiff(names(full_nzv), "classe")
+X_test <- pml_test_clean[, predictor_names]
+
+set.seed(2025)
+final_rf <- train(
+  classe ~ ., data = full_nzv,
+  method = "ranger",
+  trControl = trainControl(method = "cv", number = 3),
+  tuneGrid = data.frame(
+    mtry = floor(sqrt(ncol(full_nzv) - 1)),
+    splitrule = "gini",
+    min.node.size = 1
+  ),
+  num.trees = 200,
+  importance = "impurity",
+  metric = "Accuracy"
+)
+
+pred_test <- predict(final_rf, X_test)
+pred_test
+write_predictions <- function(preds) {
+  for (i in seq_along(preds)) {
+    fn <- paste0("problem_id_", i, ".txt")
+    write.table(preds[i], file = fn, quote = FALSE, row.names = FALSE, col.names = FALSE)
+  }
+}
+write_predictions(pred_test)
+
+sessionInfo()
+
+
+
+
+
+
+
+
